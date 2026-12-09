@@ -58,3 +58,17 @@ final class GoalDeadlineTests: XCTestCase {
     XCTAssertEqual(GoalDeadline.longLabel(due: due(3 * 3600, 0), now: now, calendar: calendar), "Due Tomorrow 3 am")
   }
 }
+
+final class GoalCommitmentTests: XCTestCase {
+  func testText() {
+    XCTAssertEqual(GoalCommitment(rate: 1, unit: "d", goalUnits: "", doLess: false).text, "At least 1 per day")
+    XCTAssertEqual(
+      GoalCommitment(rate: 3.5, unit: "w", goalUnits: "hours", doLess: false).text,
+      "At least 3.5 hours per week",
+    )
+    XCTAssertEqual(
+      GoalCommitment(rate: 2000, unit: "d", goalUnits: "kcal", doLess: true).text,
+      "At most 2000 kcal per day",
+    )
+  }
+}

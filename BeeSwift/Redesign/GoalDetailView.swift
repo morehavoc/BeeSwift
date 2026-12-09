@@ -16,6 +16,7 @@ struct GoalDetailView: View {
   @State private var style: EntryStyle = .oneTap
   @State private var toast: String?
   @State private var now = Date()
+  @State private var commitment: GoalCommitment?
 
   private var wide: Bool { sizeClass == .regular }
   private var due: Date { GoalDeadline.dueDate(now: now, deadline: goal.deadline, safeBuf: goal.safeBuf) }
@@ -24,6 +25,7 @@ struct GoalDetailView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
         header
+        commitmentCard
         graph
         if wide && style != .automatic {
           EntryForm(goal: goal, inline: true).padding(16).background(
@@ -78,7 +80,6 @@ struct GoalDetailView: View {
         if let countdown = GoalDeadline.countdown(due: due, now: now) {
           Text("· \(countdown)").foregroundStyle(.secondary)
         }
-        Text("· $\(goal.pledge)").foregroundStyle(.secondary)
       }.font(.subheadline)
       if let amount = goal.amountDue { Text("\(amount) due by then").font(.footnote).foregroundStyle(.secondary) }
       if style == .automatic, let source = goal.humanizedAutodata {
@@ -87,6 +88,24 @@ struct GoalDetailView: View {
         )
       }
     }.padding(.top, 8)
+  }
+
+  /// The goal's commitment and pledge, so it's clear what was promised.
+  private var commitmentCard: some View {
+    HStack(alignment: .firstTextBaseline) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text("Commitment").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
+        Text(commitment?.text ?? (goal.limSum.isEmpty ? "…" : goal.limSum)).font(.body.weight(.semibold))
+      }
+      Spacer()
+      VStack(alignment: .trailing, spacing: 2) {
+        Text("Pledge").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
+        Text("$\(goal.pledge)").font(.body.weight(.semibold))
+      }
+    }.padding(14).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+      .accessibilityElement(children: .combine).task(id: goal.lastTouch) {
+        commitment = await GoalCommitment.load(for: goal)
+      }
   }
 
   private var graph: some View {
