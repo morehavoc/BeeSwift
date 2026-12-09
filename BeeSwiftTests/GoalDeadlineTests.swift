@@ -1,5 +1,6 @@
 // Part of BeeSwift. Copyright Beeminder
 
+import SwiftyJSON
 import XCTest
 
 @testable import BeeSwift
@@ -60,15 +61,70 @@ final class GoalDeadlineTests: XCTestCase {
 }
 
 final class GoalCommitmentTests: XCTestCase {
-  func testText() {
-    XCTAssertEqual(GoalCommitment(rate: 1, unit: "d", goalUnits: "", doLess: false).text, "At least 1 per day")
-    XCTAssertEqual(
-      GoalCommitment(rate: 3.5, unit: "w", goalUnits: "hours", doLess: false).text,
-      "At least 3.5 hours per week",
-    )
-    XCTAssertEqual(
-      GoalCommitment(rate: 2000, unit: "d", goalUnits: "kcal", doLess: true).text,
-      "At most 2000 kcal per day",
-    )
+  private func meta(_ json: [String: Any]) -> GoalCommitment { GoalCommitment(json: JSON(json))! }
+
+  func testDoMore() {
+    let m = meta(["goal_type": "hustler", "rate": 1, "runits": "d", "gunits": "", "yaw": 1, "dir": 1, "kyoom": true])
+    XCTAssertEqual(m.text, "At least 1 per day")
+    XCTAssertFalse(m.isReading)
+    XCTAssertEqual(m.typeName, "Do More")
+  }
+
+  func testDoLess() {
+    let m = meta([
+      "goal_type": "drinker", "rate": 2000, "runits": "d", "gunits": "kcal", "yaw": -1, "dir": 1, "kyoom": true,
+    ])
+    XCTAssertEqual(m.text, "At most 2000 kcal per day")
+    XCTAssertTrue(m.lessIsBetter)
+    XCTAssertFalse(m.isReading)
+  }
+
+  func testWeightLoss() {
+    let m = meta([
+      "goal_type": "fatloser", "rate": -0.5, "runits": "w", "gunits": "kg", "yaw": -1, "dir": -1, "kyoom": false,
+    ])
+    XCTAssertEqual(m.text, "Down 0.5 kg per week")
+    XCTAssertTrue(m.isReading)
+    XCTAssertEqual(m.typeName, "Weight loss")
+  }
+
+  func testGainWeight() {
+    let m = meta([
+      "goal_type": "gainer", "rate": 0.25, "runits": "w", "gunits": "kg", "yaw": 1, "dir": 1, "kyoom": false,
+    ])
+    XCTAssertEqual(m.text, "Up 0.25 kg per week")
+    XCTAssertTrue(m.isReading)
+  }
+
+  func testOdometer() {
+    let m = meta([
+      "goal_type": "biker", "rate": 10, "runits": "w", "gunits": "miles", "yaw": 1, "dir": 1, "kyoom": false,
+      "odom": true,
+    ])
+    XCTAssertEqual(m.text, "Up 10 miles per week")
+    XCTAssertTrue(m.isReading)
+    XCTAssertEqual(m.typeName, "Odometer")
+  }
+
+  func testInboxFewer() {
+    let m = meta([
+      "goal_type": "inboxer", "rate": -5, "runits": "d", "gunits": "emails", "yaw": -1, "dir": -1, "kyoom": false,
+    ])
+    XCTAssertEqual(m.text, "Down 5 emails per day")
+    XCTAssertTrue(m.isReading)
+  }
+
+  func testCustomAndFlat() {
+    let flat = meta(["goal_type": "custom", "rate": 0, "runits": "d", "gunits": "", "yaw": 1, "dir": 1, "kyoom": true])
+    XCTAssertEqual(flat.text, "Nothing required")
+    XCTAssertEqual(flat.typeName, "Custom")
+    let missingKyoom = meta(["goal_type": "fatloser", "rate": -1, "runits": "m", "gunits": "lb"])
+    XCTAssertTrue(missingKyoom.isReading, "weight goals are readings even if kyoom is missing")
+  }
+
+  func testCacheRoundTrip() throws {
+    let m = meta(["goal_type": "biker", "rate": 3, "runits": "d", "gunits": "km", "odom": true])
+    let data = try JSONEncoder().encode(m)
+    XCTAssertEqual(try JSONDecoder().decode(GoalCommitment.self, from: data), m)
   }
 }

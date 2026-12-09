@@ -24,6 +24,8 @@ struct GoalListView: View {
   @State private var now = Date()
   @State private var refreshError: String?
   @State private var fetchedOnce = false
+  /// Bumped when goal types are re-fetched, so rows recompute their defaults.
+  @State private var metaVersion = 0
   @AppStorage(Constants.selectedGoalSortKey) private var sort = Constants.urgencyGoalSortString
   @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -209,6 +211,8 @@ struct GoalListView: View {
 
   private func refreshAll() async {
     do { try await ServiceLocator.goalManager.refreshGoals() } catch { refreshError = error.localizedDescription }
+    await GoalCommitment.loadAll()
+    metaVersion += 1
     fetchedOnce = true
     now = Date()
   }
@@ -227,7 +231,7 @@ struct GoalRow: View {
   private var countdown: String? { GoalDeadline.countdown(due: due, now: now) }
   /// Re-renders when the goal's entry style changes anywhere (the goal page's menu).
   @AppStorage private var storedStyle: String
-  private var style: EntryStyle { EntryStyle(rawValue: storedStyle) ?? EntrySettings.defaultStyle(for: goal) }
+  private var style: EntryStyle { EntrySettings.resolve(storedStyle.isEmpty ? nil : storedStyle, for: goal) }
 
   init(goal: Goal, now: Date, selected: Bool, onAdd: @escaping () -> Void) {
     self.goal = goal
@@ -276,7 +280,7 @@ struct GoalRow: View {
   private var subtitle: String {
     if style == .automatic, let source = goal.humanizedAutodata { return "Automatic · \(source)" }
     if let countdown {
-      let amount = goal.amountDue.map { "\($0) · " } ?? ""
+      let amount = goal.dueText(short: true).map { "\($0) · " } ?? ""
       return amount + countdown
     }
     return goal.title.isEmpty ? goal.limSum : goal.title

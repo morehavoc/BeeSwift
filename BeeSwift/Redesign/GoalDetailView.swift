@@ -59,7 +59,7 @@ struct GoalDetailView: View {
           }
           Menu {
             Picker("Entry style", selection: pickedStyle) {
-              ForEach(EntryStyle.allCases) { s in Label(s.title, systemImage: s.systemImage).tag(s) }
+              ForEach(EntrySettings.allowedStyles(for: goal)) { s in Label(s.title, systemImage: s.systemImage).tag(s) }
             }
             Button(action: openSettings) { Label("Goal settings", systemImage: "gearshape") }
             Section("bmndr.com/\(goal.owner.username)/\(goal.slug)") {
@@ -120,7 +120,7 @@ struct GoalDetailView: View {
           Text("· \(countdown)").foregroundStyle(.secondary)
         }
       }.font(.subheadline)
-      if let amount = goal.amountDue { Text("\(amount) due by then").font(.footnote).foregroundStyle(.secondary) }
+      if let due = goal.dueText(short: false) { Text(due).font(.footnote).foregroundStyle(.secondary) }
       if style == .automatic, let source = goal.humanizedAutodata {
         Label("Data comes from \(source)", systemImage: "arrow.triangle.2.circlepath").font(.footnote).foregroundStyle(
           .secondary
@@ -135,6 +135,7 @@ struct GoalDetailView: View {
       VStack(alignment: .leading, spacing: 2) {
         Text("Commitment").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
         Text(commitment?.text ?? (goal.limSum.isEmpty ? "…" : goal.limSum)).font(.body.weight(.semibold))
+        if let commitment { Text(commitment.typeName).font(.caption).foregroundStyle(.secondary) }
       }
       Spacer()
       VStack(alignment: .trailing, spacing: 2) {
@@ -144,6 +145,7 @@ struct GoalDetailView: View {
     }.padding(14).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
       .accessibilityElement(children: .combine).task(id: goal.lastTouch) {
         commitment = await GoalCommitment.load(for: goal)
+        style = EntrySettings.style(for: goal)  // the goal's type may rule some styles out
       }
   }
 

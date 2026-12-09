@@ -55,9 +55,19 @@ enum EntrySettings {
 
   static func styleKey(for goal: Goal) -> String { "entryStyle.\(goal.id)" }
 
-  static func style(for goal: Goal) -> EntryStyle {
-    if let raw = defaults.string(forKey: styleKey(for: goal)), let style = EntryStyle(rawValue: raw) { return style }
+  static func style(for goal: Goal) -> EntryStyle { resolve(defaults.string(forKey: styleKey(for: goal)), for: goal) }
+
+  /// A stored choice if it still suits the goal, otherwise the default.
+  static func resolve(_ raw: String?, for goal: Goal) -> EntryStyle {
+    if let raw, let style = EntryStyle(rawValue: raw), allowedStyles(for: goal).contains(style) { return style }
     return defaultStyle(for: goal)
+  }
+
+  /// Styles that make sense for the goal. Readings (weight, odometer, inbox count) are typed values, so adding a
+  /// fixed amount with one tap or quick amounts isn't offered.
+  static func allowedStyles(for goal: Goal) -> [EntryStyle] {
+    if goal.meta?.isReading == true { return [.typeNumber, .time, .automatic] }
+    return EntryStyle.allCases
   }
 
   static func setStyle(_ style: EntryStyle, for goal: Goal) {
@@ -81,6 +91,11 @@ enum EntrySettings {
   static func defaultStyle(for goal: Goal) -> EntryStyle {
     if goal.isDataProvidedAutomatically { return .automatic }
     if goal.hhmmFormat { return .time }
+    if let meta = goal.meta {
+      // Readings are typed. Do Less goals log what was consumed, so they're typed too unless every recent
+      // entry was 1 (e.g. one coffee at a time).
+      if meta.isReading { return .typeNumber }
+    }
     let values = goal.recentData.filter { !$0.isDummy && !$0.isInitial }.map { $0.value.doubleValue }
     // Count goals (every recent value is 1) get one tap; anything else, such as a weight, gets typed.
     if !values.isEmpty, values.allSatisfy({ $0 == 1 }) { return .oneTap }

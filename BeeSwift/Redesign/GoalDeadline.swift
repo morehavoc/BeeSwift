@@ -76,6 +76,4 @@ enum GoalDeadline {
 extension Goal {
   var dueDate: Date { GoalDeadline.dueDate(now: Date(), deadline: deadline, safeBuf: safeBuf) }
 
-  /// What's needed by the deadline, e.g. "+1", from Beeminder's due-by table.
-  var amountDue: String? { dueBy.sorted { $0.key < $1.key }.first { $0.value.delta > 0 }?.value.formattedDelta }
 }
