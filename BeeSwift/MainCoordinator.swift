@@ -3,7 +3,11 @@ import CoreData
 import UIKit
 
 class MainCoordinator {
-  private let navigationController: UINavigationController
+  private let container: SplitContainerViewController
+  /// The main navigation stack: the whole screen, or the goal list column when the container is split.
+  private var navigationController: UINavigationController { container.primary }
+  /// The right column while split. Holds the open goal and the screens opened from it.
+  private var detailNavigationController: UINavigationController { container.detail }
   private let currentUserManager: CurrentUserManager
   private let viewContext: NSManagedObjectContext
   private let versionManager: VersionManager
@@ -12,7 +16,7 @@ class MainCoordinator {
   private let requestManager: RequestManager
   private let sessionStartup: SessionStartup
   init(
-    navigationController: UINavigationController,
+    container: SplitContainerViewController,
     currentUserManager: CurrentUserManager,
     viewContext: NSManagedObjectContext,
     versionManager: VersionManager,
@@ -20,7 +24,7 @@ class MainCoordinator {
     healthStoreManager: HealthStoreManager,
     requestManager: RequestManager,
   ) {
-    self.navigationController = navigationController
+    self.container = container
     self.currentUserManager = currentUserManager
     self.viewContext = viewContext
     self.versionManager = versionManager
@@ -29,6 +33,7 @@ class MainCoordinator {
     self.requestManager = requestManager
     self.sessionStartup = SessionStartup(healthStoreManager: healthStoreManager)
     setUpNotifications()
+    container.onSplitChange = { [weak self] isSplit in self?.splitChanged(isSplit) }
   }
   private func setUpNotifications() {
     NotificationCenter.default.addObserver(
@@ -45,9 +50,24 @@ class MainCoordinator {
     )
   }
   func start() {
-    navigationController.navigationBar.isTranslucent = false
-    navigationController.navigationBar.barStyle = .black
-    navigationController.navigationBar.tintColor = .white
+    for navigationController in [navigationController, detailNavigationController] {
+      navigationController.navigationBar.isTranslucent = false
+      navigationController.navigationBar.barStyle = .black
+      navigationController.navigationBar.tintColor = .white
+      // An opaque black bar whose background covers everything above the content, including the room iOS
+      // leaves under the buttons when there's no status bar above them.
+      let appearance = UINavigationBarAppearance()
+      appearance.configureWithOpaqueBackground()
+      appearance.backgroundColor = .black
+      appearance.titleTextAttributes = [
+        .foregroundColor: UIColor.white, .font: UIFont.beeminder.defaultFontPlain.withSize(20),
+      ]
+      appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
+      navigationController.navigationBar.standardAppearance = appearance
+      navigationController.navigationBar.scrollEdgeAppearance = appearance
+      navigationController.navigationBar.compactAppearance = appearance
+      navigationController.navigationBar.compactScrollEdgeAppearance = appearance
+    }
     if currentUserManager.signedIn(context: viewContext) { showGallery() } else { showSignIn() }
   }
   private func showGallery() {
@@ -61,6 +81,8 @@ class MainCoordinator {
     )
     navigationController.setNavigationBarHidden(false, animated: false)
     navigationController.setViewControllers([galleryVC], animated: false)
+    detailNavigationController.setViewControllers([NoGoalSelectedViewController()], animated: false)
+    container.allowsSplit = true
     sessionStartup.run()
   }
   func showGoal(_ goal: Goal) {
@@ -73,7 +95,11 @@ class MainCoordinator {
       viewContext: viewContext,
       coordinator: self,
     )
-    navigationController.pushViewController(goalViewController, animated: true)
+    if container.isSplit {
+      detailNavigationController.setViewControllers([goalViewController], animated: false)
+    } else {
+      navigationController.pushViewController(goalViewController, animated: true)
+    }
   }
   func showSettings() {
     let settingsVC = SettingsViewController(
@@ -91,6 +117,8 @@ class MainCoordinator {
       goalManager: goalManager,
       coordinator: self,
     )
+    container.allowsSplit = false
+    detailNavigationController.setViewControllers([], animated: false)
     navigationController.setNavigationBarHidden(true, animated: false)
     navigationController.setViewControllers([signInVC], animated: false)
   }
@@ -133,7 +161,7 @@ class MainCoordinator {
     )
     navigationController.pushViewController(controller, animated: true)
   }
-  func showReconfigureHealthKitForGoal(_ goal: Goal) {
+  func showReconfigureHealthKitForGoal(_ goal: Goal, from sender: UIViewController? = nil) {
     guard let metric = HealthKitConfig.metrics.first(where: { $0.databaseString == goal.healthKitMetric }) else {
       let alert = UIAlertController(
         title: "Unknown Metric",
@@ -141,7 +169,7 @@ class MainCoordinator {
         preferredStyle: .alert,
       )
       alert.addAction(UIAlertAction(title: "OK", style: .default))
-      navigationController.present(alert, animated: true)
+      navigationController(for: sender).present(alert, animated: true)
       return
     }
     let controller = ConfigureHKMetricViewController(
@@ -151,13 +179,13 @@ class MainCoordinator {
       requestManager: requestManager,
       goalManager: goalManager,
     )
-    navigationController.pushViewController(controller, animated: true)
+    push(controller, from: sender)
   }
-  func showAssociateHealthKitWithGoal(_ goal: Goal) {
+  func showAssociateHealthKitWithGoal(_ goal: Goal, from sender: UIViewController? = nil) {
     let chooseHKMetricViewController = ChooseHKMetricViewController(goal: goal, coordinator: self)
-    navigationController.pushViewController(chooseHKMetricViewController, animated: true)
+    push(chooseHKMetricViewController, from: sender)
   }
-  func showConfigureNotificationsForGoal(_ goal: Goal) {
+  func showConfigureNotificationsForGoal(_ goal: Goal, from sender: UIViewController? = nil) {
     let controller = EditGoalNotificationsViewController(
       goal: goal,
       currentUserManager: currentUserManager,
@@ -165,9 +193,9 @@ class MainCoordinator {
       goalManager: goalManager,
       viewContext: viewContext,
     )
-    navigationController.pushViewController(controller, animated: true)
+    push(controller, from: sender)
   }
-  func showGoalSettings(_ goal: Goal) {
+  func showGoalSettings(_ goal: Goal, from sender: UIViewController? = nil) {
     let controller = GoalSettingsViewController(
       goal: goal,
       currentUserManager: currentUserManager,
@@ -175,7 +203,7 @@ class MainCoordinator {
       goalManager: goalManager,
       coordinator: self,
     )
-    navigationController.pushViewController(controller, animated: true)
+    push(controller, from: sender)
   }
   func showConfigureDefaultNotifications() {
     let controller = EditDefaultNotificationsViewController(
@@ -186,14 +214,14 @@ class MainCoordinator {
     )
     navigationController.pushViewController(controller, animated: true)
   }
-  func showConfigureHKMetricForGoal(_ goal: Goal, _ metric: HealthKitMetric) {
+  func showConfigureHKMetricForGoal(_ goal: Goal, _ metric: HealthKitMetric, from sender: UIViewController? = nil) {
     let controller = ConfigureHKMetricViewController(
       goal: goal,
       metric: metric,
       healthStoreManager: healthStoreManager,
       requestManager: requestManager,
     )
-    navigationController.pushViewController(controller, animated: true)
+    push(controller, from: sender)
   }
   func showEditDatapointForGoal(goal: Goal, datapoint: DataPoint) {
     let editDatapointViewController = EditDatapointViewController(
@@ -210,6 +238,27 @@ class MainCoordinator {
   func showLogs() {
     let controller = LogsViewController()
     navigationController.pushViewController(controller, animated: true)
+  }
+  /// The navigation stack `sender` is in, so a screen opens in the same column it was asked for from.
+  private func navigationController(for sender: UIViewController?) -> UINavigationController {
+    sender?.navigationController ?? navigationController
+  }
+  private func push(_ viewController: UIViewController, from sender: UIViewController?) {
+    navigationController(for: sender).pushViewController(viewController, animated: true)
+  }
+  /// Moves the open goal (and anything opened from it) between the single stack and the right column.
+  private func splitChanged(_ isSplit: Bool) {
+    if isSplit {
+      let stack = navigationController.viewControllers
+      guard stack.count > 1, stack[1] is GoalViewController else { return }
+      navigationController.setViewControllers([stack[0]], animated: false)
+      detailNavigationController.setViewControllers(Array(stack[1...]), animated: false)
+    } else {
+      let goalStack = detailNavigationController.viewControllers
+      guard goalStack.first is GoalViewController else { return }
+      detailNavigationController.setViewControllers([NoGoalSelectedViewController()], animated: false)
+      navigationController.setViewControllers(navigationController.viewControllers + goalStack, animated: false)
+    }
   }
   @objc private func handleSignOut() {
     // A failed sign-in also posts signedOut; don't replace a sign-in screen that is already showing.

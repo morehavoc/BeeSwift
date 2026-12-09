@@ -125,7 +125,7 @@ extension ChooseHKMetricViewController: UITableViewDelegate, UITableViewDataSour
     let metric = self.sortedMetricsByCategory[section]![indexPath.row]
 
     // Authorization is requested by ConfigureHKMetricViewController when loading preview data
-    coordinator?.showConfigureHKMetricForGoal(goal, metric)
+    coordinator?.showConfigureHKMetricForGoal(goal, metric, from: self)
   }
   func tableView(_ tableView: UITableView, didDeselectRowAt indexPath: IndexPath) {
     tableView.cellForRow(at: indexPath)?.accessoryType = .none

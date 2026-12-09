@@ -622,7 +622,7 @@ extension GoalViewController {
       image: UIImage(systemName: "gearshape"),
       handler: { [weak self] _ in
         guard let self else { return }
-        self.coordinator?.showGoalSettings(self.goal)
+        self.coordinator?.showGoalSettings(self.goal, from: self)
       },
     )
     let settingsMenu = UIMenu(title: "", options: .displayInline, children: [settingsAction])

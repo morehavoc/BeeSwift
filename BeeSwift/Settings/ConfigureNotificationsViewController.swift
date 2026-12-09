@@ -213,7 +213,7 @@ extension ConfigureNotificationsViewController: UITableViewDelegate {
     case .defaultNotificationSettings: coordinator?.showConfigureDefaultNotifications()
     case .goalsUsingDefaults, .goalsUsingCustomSettings:
       guard let goal = self.dataSource.goalAtIndexPath(indexPath) else { return }
-      coordinator?.showConfigureNotificationsForGoal(goal)
+      coordinator?.showConfigureNotificationsForGoal(goal, from: self)
     }
   }
 }

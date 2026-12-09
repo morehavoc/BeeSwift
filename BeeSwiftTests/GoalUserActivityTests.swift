@@ -79,7 +79,7 @@ final class GoalUserActivityTests: XCTestCase {
     )
     let versionManager = VersionManager(requestManager: requestManager)
     let coordinator = MainCoordinator(
-      navigationController: UINavigationController(),
+      container: SplitContainerViewController(primary: UINavigationController()),
       currentUserManager: currentUserManager,
       viewContext: container.viewContext,
       versionManager: versionManager,

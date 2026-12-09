@@ -18,9 +18,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     guard let windowScene = (scene as? UIWindowScene) else { return }
     windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: .all))
 
-    let navigationController = UINavigationController()
+    let container = SplitContainerViewController(primary: UINavigationController())
     self.coordinator = MainCoordinator(
-      navigationController: navigationController,
+      container: container,
       currentUserManager: ServiceLocator.currentUserManager,
       viewContext: ServiceLocator.persistentContainer.viewContext,
       versionManager: ServiceLocator.versionManager,
@@ -29,7 +29,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       requestManager: ServiceLocator.requestManager,
     )
     window = UIWindow(windowScene: windowScene)
-    window?.rootViewController = navigationController
+    window?.rootViewController = container
     window?.makeKeyAndVisible()
     coordinator?.start()
   }

@@ -153,9 +153,9 @@ extension HealthKitConfigViewController: UITableViewDelegate, UITableViewDataSou
   func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
     let goal = self.goalAt(indexPath)
     if !goal.isDataProvidedAutomatically {
-      coordinator?.showAssociateHealthKitWithGoal(goal)
+      coordinator?.showAssociateHealthKitWithGoal(goal, from: self)
     } else if goal.autodata == "apple" {
-      coordinator?.showReconfigureHealthKitForGoal(goal)
+      coordinator?.showReconfigureHealthKitForGoal(goal, from: self)
     } else {
       let alert: UIAlertController = {
         let alert = UIAlertController(

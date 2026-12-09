@@ -137,7 +137,12 @@ class GalleryViewController: UIViewController {
       object: nil,
     )
     self.view.addSubview(self.stackView)
-    stackView.snp.makeConstraints { (make) -> Void in make.edges.equalToSuperview() }
+    stackView.snp.makeConstraints { (make) -> Void in
+      // The navigation bar's buttons can reach below the view's top edge (e.g. with no status bar above
+      // them, on a wide iPhone); the safe area accounts for that.
+      make.top.equalTo(view.safeAreaLayoutGuide)
+      make.left.right.bottom.equalToSuperview()
+    }
     NotificationCenter.default.addObserver(
       self,
       selector: #selector(self.keyboardWillShow),
@@ -347,6 +352,16 @@ class GalleryViewController: UIViewController {
       completion: { _ in self.collectionViewLayout.invalidateLayout() },
     )
   }
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    // The gallery can also change width without a size transition, when it becomes or stops being the left
+    // column of the side-by-side layout.
+    if collectionView.bounds.width != lastLayoutWidth {
+      lastLayoutWidth = collectionView.bounds.width
+      collectionViewLayout.invalidateLayout()
+    }
+  }
+  private var lastLayoutWidth: CGFloat = 0
   func openGoal(_ goal: Goal) { coordinator?.showGoal(goal) }
 
   @objc private func keyboardWillShow(_ notification: Notification) {

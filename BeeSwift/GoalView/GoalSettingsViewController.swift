@@ -154,13 +154,13 @@ extension GoalSettingsViewController: UITableViewDataSource, UITableViewDelegate
     tableView.deselectRow(at: indexPath, animated: true)
     let row = rows[indexPath.row]
     switch row {
-    case .notifications: coordinator?.showConfigureNotificationsForGoal(goal)
+    case .notifications: coordinator?.showConfigureNotificationsForGoal(goal, from: self)
 
     case .dataSource:
       if goal.isLinkedToHealthKit {
-        coordinator?.showReconfigureHealthKitForGoal(goal)
+        coordinator?.showReconfigureHealthKitForGoal(goal, from: self)
       } else if !goal.isDataProvidedAutomatically {
-        coordinator?.showAssociateHealthKitWithGoal(goal)
+        coordinator?.showAssociateHealthKitWithGoal(goal, from: self)
       }
     // Other autodata sources are not tappable
     }
