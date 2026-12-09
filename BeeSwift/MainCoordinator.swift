@@ -1,5 +1,6 @@
 import BeeKit
 import CoreData
+import SwiftUI
 import UIKit
 
 class MainCoordinator {
@@ -15,6 +16,8 @@ class MainCoordinator {
   private let healthStoreManager: HealthStoreManager
   private let requestManager: RequestManager
   private let sessionStartup: SessionStartup
+  /// The open goal, for the list's highlight in the side-by-side layout.
+  let goalSelection = GoalSelection()
   init(
     container: SplitContainerViewController,
     currentUserManager: CurrentUserManager,
@@ -50,35 +53,23 @@ class MainCoordinator {
     )
   }
   func start() {
+    // The redesign uses the standard iOS bars.
     for navigationController in [navigationController, detailNavigationController] {
-      navigationController.navigationBar.isTranslucent = false
-      navigationController.navigationBar.barStyle = .black
-      navigationController.navigationBar.tintColor = .white
-      // An opaque black bar whose background covers everything above the content, including the room iOS
-      // leaves under the buttons when there's no status bar above them.
-      let appearance = UINavigationBarAppearance()
-      appearance.configureWithOpaqueBackground()
-      appearance.backgroundColor = .black
-      appearance.titleTextAttributes = [
-        .foregroundColor: UIColor.white, .font: UIFont.beeminder.defaultFontPlain.withSize(20),
-      ]
-      appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
-      navigationController.navigationBar.standardAppearance = appearance
-      navigationController.navigationBar.scrollEdgeAppearance = appearance
-      navigationController.navigationBar.compactAppearance = appearance
-      navigationController.navigationBar.compactScrollEdgeAppearance = appearance
+      navigationController.navigationBar.prefersLargeTitles = true
+      navigationController.navigationBar.isTranslucent = true
+      navigationController.navigationBar.barStyle = .default
+      navigationController.navigationBar.tintColor = nil
     }
     if currentUserManager.signedIn(context: viewContext) { showGallery() } else { showSignIn() }
   }
   private func showGallery() {
-    let galleryVC = GalleryViewController(
-      currentUserManager: currentUserManager,
-      viewContext: viewContext,
-      versionManager: versionManager,
-      goalManager: goalManager,
-      requestManager: requestManager,
-      coordinator: self,
-    )
+    let list = GoalListView(
+      selection: goalSelection,
+      openGoal: { [weak self] goal in self?.showGoal(goal) },
+      openSettings: { [weak self] in self?.showSettings() },
+    ).environment(\.managedObjectContext, viewContext)
+    let galleryVC = UIHostingController(rootView: list)
+    galleryVC.navigationItem.largeTitleDisplayMode = .always
     navigationController.setNavigationBarHidden(false, animated: false)
     navigationController.setViewControllers([galleryVC], animated: false)
     detailNavigationController.setViewControllers([NoGoalSelectedViewController()], animated: false)
@@ -86,15 +77,8 @@ class MainCoordinator {
     sessionStartup.run()
   }
   func showGoal(_ goal: Goal) {
-    let goalViewController = GoalViewController(
-      goal: goal,
-      healthStoreManager: healthStoreManager,
-      goalManager: goalManager,
-      requestManager: requestManager,
-      currentUserManager: currentUserManager,
-      viewContext: viewContext,
-      coordinator: self,
-    )
+    let goalViewController = GoalHostingController(goal: goal, coordinator: self)
+    goalSelection.goalID = goal.objectID
     if container.isSplit {
       detailNavigationController.setViewControllers([goalViewController], animated: false)
     } else {
@@ -247,15 +231,19 @@ class MainCoordinator {
     navigationController(for: sender).pushViewController(viewController, animated: true)
   }
   /// Moves the open goal (and anything opened from it) between the single stack and the right column.
+  private static func isGoalScreen(_ viewController: UIViewController) -> Bool {
+    viewController is GoalViewController || viewController is GoalHostingController
+  }
   private func splitChanged(_ isSplit: Bool) {
+    goalSelection.showsSelection = isSplit
     if isSplit {
       let stack = navigationController.viewControllers
-      guard stack.count > 1, stack[1] is GoalViewController else { return }
+      guard stack.count > 1, Self.isGoalScreen(stack[1]) else { return }
       navigationController.setViewControllers([stack[0]], animated: false)
       detailNavigationController.setViewControllers(Array(stack[1...]), animated: false)
     } else {
       let goalStack = detailNavigationController.viewControllers
-      guard goalStack.first is GoalViewController else { return }
+      guard let first = goalStack.first, Self.isGoalScreen(first) else { return }
       detailNavigationController.setViewControllers([NoGoalSelectedViewController()], animated: false)
       navigationController.setViewControllers(navigationController.viewControllers + goalStack, animated: false)
     }

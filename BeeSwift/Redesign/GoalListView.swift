@@ -1,0 +1,279 @@
+// Part of BeeSwift. Copyright Beeminder
+
+import BeeKit
+import CoreData
+import SwiftUI
+
+/// Which goal is open in the side-by-side layout, so the list can highlight it.
+final class GoalSelection: ObservableObject {
+  @Published var goalID: NSManagedObjectID?
+  @Published var showsSelection = false
+}
+
+/// The redesigned goal list: Beemergency / Due soon / Later, each row with its deadline and an add button that
+/// follows the goal's entry style.
+struct GoalListView: View {
+  @FetchRequest(sortDescriptors: [SortDescriptor(\Goal.slug)]) private var goals: FetchedResults<Goal>
+  @ObservedObject var selection: GoalSelection
+  var openGoal: (Goal) -> Void
+  var openSettings: () -> Void
+
+  @State private var search = ""
+  @State private var entryGoal: Goal?
+  @State private var undo: UndoItem?
+  @State private var now = Date()
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  struct UndoItem: Equatable {
+    let goal: Goal
+    let datapointID: String?
+    let text: String
+  }
+
+  private var visible: [Goal] {
+    let q = search.trimmingCharacters(in: .whitespaces).lowercased()
+    let all = goals.filter { !$0.won }
+    let filtered =
+      q.isEmpty ? all : all.filter { $0.slug.lowercased().contains(q) || $0.title.lowercased().contains(q) }
+    return filtered.sorted { $0.dueDate < $1.dueDate }
+  }
+
+  private var sections: [(title: String, icon: String?, tint: Color, goals: [Goal])] {
+    let soon = now.addingTimeInterval(48 * 3600)
+    let emergency = visible.filter { $0.safeBuf <= 0 }
+    let dueSoon = visible.filter { $0.safeBuf > 0 && $0.dueDate <= soon }
+    let later = visible.filter { $0.safeBuf > 0 && $0.dueDate > soon }
+    return [
+      ("Beemergency", "exclamationmark.triangle.fill", .red, emergency), ("Due soon", "clock.fill", .orange, dueSoon),
+      ("Later", nil, .secondary, later),
+    ].filter { !$0.goals.isEmpty }
+  }
+
+  var body: some View {
+    List {
+      Section {
+        Text(subtitle).font(.subheadline).foregroundStyle(.secondary).listRowBackground(Color.clear).listRowInsets(
+          EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)
+        )
+      }
+      ForEach(sections, id: \.title) { section in
+        Section {
+          ForEach(section.goals, id: \.objectID) { goal in
+            GoalRow(
+              goal: goal,
+              now: now,
+              selected: selection.showsSelection && selection.goalID == goal.objectID,
+              onAdd: { add(to: goal) },
+            ).contentShape(Rectangle()).onTapGesture { openGoal(goal) }.accessibilityAction(named: "Open") {
+              openGoal(goal)
+            }
+          }
+        } header: {
+          Label {
+            Text(section.title)
+          } icon: {
+            if let icon = section.icon { Image(systemName: icon) }
+          }.font(.footnote.weight(.semibold)).foregroundStyle(section.tint)
+        }
+      }
+    }.listStyle(.insetGrouped).listSectionSpacing(.compact).navigationTitle("Goals").navigationBarTitleDisplayMode(
+      .large
+    ).searchable(text: $search, prompt: "Search goals").refreshable { await refreshAll() }.toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Button(action: openSettings) { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
+      }
+    }.sheet(item: $entryGoal) { goal in
+      NavigationStack {
+        ScrollView { EntryForm(goal: goal) { entryGoal = nil }.padding() }.navigationTitle("Add to \(goal.slug)")
+          .navigationBarTitleDisplayMode(.inline).toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { entryGoal = nil } }
+          }
+      }.presentationDetents([.medium, .large])
+    }.overlay(alignment: .bottom) { if let undo { undoToast(undo) } }.animation(.snappy, value: undo).task {
+      // Keep the countdowns current.
+      while !Task.isCancelled {
+        now = Date()
+        try? await Task.sleep(for: .seconds(30))
+      }
+    }
+  }
+
+  private var subtitle: String {
+    let updated = goals.map(\.lastUpdatedLocal).max()
+    let count = goals.filter { !$0.won && $0.safeBuf <= 0 }.count
+    var parts: [String] = []
+    if let updated { parts.append("Updated \(updated.formatted(date: .omitted, time: .shortened))") }
+    if count > 0 { parts.append("\(count) beemergenc\(count == 1 ? "y" : "ies")") }
+    return parts.joined(separator: " · ")
+  }
+
+  private func add(to goal: Goal) {
+    switch EntrySettings.style(for: goal) {
+    case .oneTap:
+      let amount = EntrySettings.amount(for: goal)
+      UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+      Task {
+        do {
+          let id = try await DatapointActions.add(
+            goal: goal,
+            value: amount,
+            day: DatapointActions.daystamp(for: goal, daysAgo: 0),
+            comment: "",
+          )
+          showUndo(UndoItem(goal: goal, datapointID: id, text: "Added \(EntryFormat.number(amount)) to \(goal.slug)"))
+        } catch { showUndo(UndoItem(goal: goal, datapointID: nil, text: "Couldn't add to \(goal.slug)")) }
+      }
+    case .automatic: break
+    default: entryGoal = goal
+    }
+  }
+
+  private func showUndo(_ item: UndoItem) {
+    undo = item
+    Task {
+      try? await Task.sleep(for: .seconds(6))
+      if undo == item { undo = nil }
+    }
+  }
+
+  private func undoToast(_ item: UndoItem) -> some View {
+    HStack {
+      Text(item.text).font(.subheadline.weight(.medium))
+      Spacer()
+      if let id = item.datapointID {
+        Button("Undo") {
+          undo = nil
+          Task { try? await DatapointActions.delete(goal: item.goal, datapointID: id) }
+        }.font(.subheadline.weight(.bold))
+      }
+    }.padding(.horizontal, 18).frame(minHeight: 52).background(.thickMaterial, in: RoundedRectangle(cornerRadius: 16))
+      .padding(.horizontal, 16).padding(.bottom, 12).transition(.move(edge: .bottom).combined(with: .opacity))
+  }
+
+  private func refreshAll() async {
+    do { try await ServiceLocator.goalManager.refreshGoals() } catch {}
+    now = Date()
+  }
+}
+
+/// One goal in the list.
+struct GoalRow: View {
+  @ObservedObject var goal: Goal
+  var now: Date
+  var selected: Bool
+  var onAdd: () -> Void
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  private var due: Date { GoalDeadline.dueDate(now: now, deadline: goal.deadline, safeBuf: goal.safeBuf) }
+  private var label: String { GoalDeadline.shortLabel(due: due, now: now) }
+  private var countdown: String? { GoalDeadline.countdown(due: due, now: now) }
+  private var style: EntryStyle { EntrySettings.style(for: goal) }
+
+  var body: some View {
+    let layout =
+      typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+    layout {
+      if !typeSize.isAccessibilitySize {
+        GoalThumbnail(goal: goal).frame(width: 64, height: 44).accessibilityHidden(true)
+      }
+      VStack(alignment: .leading, spacing: 2) {
+        Text(goal.slug).font(.headline)
+        Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+      }.frame(maxWidth: .infinity, alignment: .leading)
+      VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
+        DueBadge(goal: goal, label: label)
+        Text("$\(goal.pledge)").font(.caption).foregroundStyle(.secondary)
+      }.fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)  // the deadline never truncates
+        .layoutPriority(1)
+      addButton
+    }.padding(.vertical, 4).listRowBackground(
+      RoundedRectangle(cornerRadius: 0).fill(Color(.secondarySystemGroupedBackground)).overlay(alignment: .leading) {
+        if goal.safeBuf <= 0 { Rectangle().fill(.red).frame(width: 4) }
+      }.overlay { if selected { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor, lineWidth: 2.5) } }
+    ).accessibilityElement(children: .combine).accessibilityLabel(
+      "\(goal.slug), \(GoalDeadline.longLabel(due: due, now: now)), $\(goal.pledge)"
+    )
+  }
+
+  private var subtitle: String {
+    if style == .automatic, let source = goal.humanizedAutodata { return "Automatic · \(source)" }
+    if let countdown {
+      let amount = goal.amountDue.map { "\($0) · " } ?? ""
+      return amount + countdown
+    }
+    return goal.title.isEmpty ? goal.limSum : goal.title
+  }
+
+  @ViewBuilder private var addButton: some View {
+    switch style {
+    case .automatic:
+      Image(systemName: "arrow.triangle.2.circlepath").font(.footnote).foregroundStyle(.secondary).frame(
+        width: 44,
+        height: 44,
+      ).accessibilityLabel("Automatic")
+    case .oneTap:
+      Button(action: onAdd) {
+        Text("+\(EntryFormat.number(EntrySettings.amount(for: goal)))").font(.subheadline.weight(.bold)).frame(
+          width: 44,
+          height: 44,
+        )
+      }.buttonStyle(.borderless).background(Color.accentColor.opacity(0.14), in: Circle()).accessibilityLabel(
+        "Add \(EntryFormat.number(EntrySettings.amount(for: goal))) to \(goal.slug)"
+      )
+    default:
+      Button(action: onAdd) { Image(systemName: "square.and.pencil").frame(width: 44, height: 44) }.buttonStyle(
+        .borderless
+      ).background(Color.accentColor.opacity(0.14), in: Circle()).accessibilityLabel("Add data to \(goal.slug)")
+    }
+  }
+}
+
+struct DueBadge: View {
+  @ObservedObject var goal: Goal
+  var label: String
+
+  var body: some View {
+    Label(label, systemImage: icon).font(.subheadline.weight(.semibold)).foregroundStyle(color).labelStyle(
+      .titleAndIcon
+    ).lineLimit(1)
+  }
+
+  private var icon: String {
+    switch goal.safeBuf {
+    case ..<1: "exclamationmark.triangle.fill"
+    case 1: "clock.fill"
+    default: "checkmark.circle.fill"
+    }
+  }
+
+  private var color: Color {
+    switch goal.safeBuf {
+    case ..<1: Color(red: 0.78, green: 0.16, blue: 0.18)
+    case 1: Color(red: 0.70, green: 0.33, blue: 0.0)
+    case 2: Color(red: 0.12, green: 0.37, blue: 0.84)
+    default: Color(red: 0.11, green: 0.48, blue: 0.30)
+    }
+  }
+}
+
+/// Beeminder's own thumbnail of the goal's graph.
+struct GoalThumbnail: View {
+  @ObservedObject var goal: Goal
+  var body: some View {
+    AsyncImage(url: URL(string: goal.thumbUrl.withCacheBuster(goal.lastTouch))) { image in
+      image.resizable().scaledToFill()
+    } placeholder: {
+      Color(.tertiarySystemFill)
+    }.clipShape(RoundedRectangle(cornerRadius: 8))
+  }
+}
+
+extension String {
+  func withCacheBuster(_ stamp: String) -> String {
+    let join = contains("?") ? "&" : "?"
+    return self + join + "proctime=" + (stamp.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
+  }
+}
+
+extension Goal: @retroactive Identifiable {}
