@@ -23,6 +23,7 @@ struct GoalListView: View {
   @State private var undo: UndoItem?
   @State private var now = Date()
   @State private var refreshError: String?
+  @State private var fetchedOnce = false
   @AppStorage(Constants.selectedGoalSortKey) private var sort = Constants.urgencyGoalSortString
   @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -70,6 +71,22 @@ struct GoalListView: View {
   }
 
   var body: some View {
+    if goals.isEmpty {
+      VStack(spacing: 12) {
+        if fetchedOnce {
+          Text("No goals yet").font(.headline)
+          Button("Try again") { Task { await refreshAll() } }
+        } else {
+          InfinibeeView().frame(width: 260, height: 180)
+          Text("Fetching your goals…").foregroundStyle(.secondary)
+        }
+      }.frame(maxWidth: .infinity, maxHeight: .infinity).navigationTitle("Goals").task { await refreshAll() }
+    } else {
+      list
+    }
+  }
+
+  private var list: some View {
     List {
       if goals.first?.owner.deadbeat == true {
         Section {
@@ -192,6 +209,7 @@ struct GoalListView: View {
 
   private func refreshAll() async {
     do { try await ServiceLocator.goalManager.refreshGoals() } catch { refreshError = error.localizedDescription }
+    fetchedOnce = true
     now = Date()
   }
 }
@@ -330,10 +348,17 @@ struct DueBadge: View {
 struct GoalThumbnail: View {
   @ObservedObject var goal: Goal
   var body: some View {
-    AsyncImage(url: URL(string: goal.thumbUrl.withCacheBuster(goal.lastTouch))) { image in
-      image.resizable().scaledToFill()
-    } placeholder: {
-      Color(.tertiarySystemFill)
+    Group {
+      if goal.queued {
+        // Beeminder is redrawing this goal's graph.
+        Color.white.overlay(InfinibeeView())
+      } else {
+        AsyncImage(url: URL(string: goal.thumbUrl.withCacheBuster(goal.lastTouch))) { image in
+          image.resizable().scaledToFill()
+        } placeholder: {
+          Color.white.overlay(InfinibeeView())
+        }
+      }
     }.clipShape(RoundedRectangle(cornerRadius: 8))
   }
 }

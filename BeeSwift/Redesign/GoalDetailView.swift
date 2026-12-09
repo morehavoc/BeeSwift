@@ -150,8 +150,10 @@ struct GoalDetailView: View {
   private var graph: some View {
     AsyncImage(url: URL(string: goal.graphUrl.withCacheBuster(goal.lastTouch))) { image in
       image.resizable().scaledToFit()
+        // Beeminder is still redrawing the graph after new data: the infinibee flies over it, as before.
+        .overlay { if goal.queued { Color.white.opacity(0.7).overlay(InfinibeeView()) } }
     } placeholder: {
-      Rectangle().fill(Color(.tertiarySystemFill)).aspectRatio(696.0 / 453.0, contentMode: .fit).overlay(ProgressView())
+      Rectangle().fill(Color.white).aspectRatio(696.0 / 453.0, contentMode: .fit).overlay(InfinibeeView())
     }.clipShape(RoundedRectangle(cornerRadius: 14)).frame(maxWidth: .infinity).padding(8).background(
       Color.white,
       in: RoundedRectangle(cornerRadius: 18),

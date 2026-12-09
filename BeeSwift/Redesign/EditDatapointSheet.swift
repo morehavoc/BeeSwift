@@ -34,7 +34,13 @@ struct EditDatapointSheet: View {
         Section { Button("Delete datapoint", role: .destructive) { confirmingDelete = true }.disabled(busy) }
       }.navigationTitle("Edit datapoint").navigationBarTitleDisplayMode(.inline).toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onDone) }
-        ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(busy || parsed == nil) }
+        ToolbarItem(placement: .confirmationAction) {
+          if busy {
+            InfinibeeView().frame(width: 72, height: 32)
+          } else {
+            Button("Save", action: save).disabled(parsed == nil)
+          }
+        }
       }.alert("Delete this datapoint?", isPresented: $confirmingDelete) {
         Button("Delete", role: .destructive, action: delete)
         Button("Cancel", role: .cancel) {}

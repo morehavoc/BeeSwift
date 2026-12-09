@@ -41,7 +41,13 @@ struct EntryForm: View {
       )
       if let error { Text(error).font(.footnote).foregroundStyle(.red) }
       Button(action: submit) {
-        Text(sending ? "Adding…" : addTitle).font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+        Group {
+          if sending {
+            InfinibeeView().frame(width: 140, height: 44).accessibilityLabel("Adding")
+          } else {
+            Text(addTitle).font(.headline)
+          }
+        }.frame(maxWidth: .infinity, minHeight: 50)
       }.buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle(radius: 14)).disabled(
         parsedValue == nil || sending
       )
