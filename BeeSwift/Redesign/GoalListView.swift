@@ -220,25 +220,34 @@ struct GoalRow: View {
   }
 
   var body: some View {
-    let layout =
-      typeSize.isAccessibilitySize
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
-    layout {
-      if !typeSize.isAccessibilitySize {
-        GoalThumbnail(goal: goal).frame(width: 64, height: 44).accessibilityHidden(true)
+    // The name runs across the top of the row, with the deadline on the right; the details sit underneath.
+    VStack(alignment: .leading, spacing: 6) {
+      ViewThatFits(in: .horizontal) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          Text(goal.slug).font(.headline).lineLimit(1)
+          Spacer(minLength: 8)
+          DueBadge(goal: goal, label: label).fixedSize()
+        }
+        VStack(alignment: .leading, spacing: 2) {
+          Text(goal.slug).font(.headline)
+          DueBadge(goal: goal, label: label)
+        }
+      }.accessibilityHidden(true)
+      HStack(spacing: 10) {
+        if !typeSize.isAccessibilitySize {
+          GoalThumbnail(goal: goal).frame(width: 56, height: 38).accessibilityHidden(true)
+        }
+        VStack(alignment: .leading, spacing: 2) {
+          Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+          Text("$\(goal.pledge)").font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading).accessibilityHidden(true)
+        addButton
       }
-      VStack(alignment: .leading, spacing: 2) {
-        Text(goal.slug).font(.headline)
-        Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-      }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .ignore).accessibilityLabel(
+    }.accessibilityElement(children: .contain).overlay(alignment: .topLeading) {
+      // One spoken summary for the row; the add button stays its own element.
+      Color.clear.accessibilityElement().accessibilityLabel(
         "\(goal.slug), \(GoalDeadline.longLabel(due: due, now: now)), \(subtitle), $\(goal.pledge)"
-      ).accessibilityAddTraits(.isButton)
-      VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
-        DueBadge(goal: goal, label: label)
-        Text("$\(goal.pledge)").font(.caption).foregroundStyle(.secondary)
-      }.fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)  // the deadline never truncates
-        .layoutPriority(1).accessibilityHidden(true)
-      addButton
+      ).accessibilityAddTraits(.isButton).accessibilitySortPriority(1)
     }.padding(.vertical, 4).listRowBackground(
       RoundedRectangle(cornerRadius: 0).fill(Color(.secondarySystemGroupedBackground)).overlay(alignment: .leading) {
         if goal.safeBuf <= 0 { Rectangle().fill(.red).frame(width: 4) }

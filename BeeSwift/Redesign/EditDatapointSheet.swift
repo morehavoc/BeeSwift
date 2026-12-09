@@ -35,8 +35,11 @@ struct EditDatapointSheet: View {
       }.navigationTitle("Edit datapoint").navigationBarTitleDisplayMode(.inline).toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onDone) }
         ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(busy || parsed == nil) }
-      }.confirmationDialog("Delete this datapoint?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+      }.alert("Delete this datapoint?", isPresented: $confirmingDelete) {
         Button("Delete", role: .destructive, action: delete)
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text("It's removed from \(goal.slug) on Beeminder.")
       }
     }.onAppear(perform: load)
   }
