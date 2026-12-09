@@ -1,6 +1,7 @@
 // Part of BeeSwift. Copyright Beeminder
 
 import BeeKit
+import SafariServices
 import SwiftUI
 
 /// The redesigned goal page: status line, Beeminder's graph, recent datapoints, and entry.
@@ -17,8 +18,23 @@ struct GoalDetailView: View {
   @State private var toast: String?
   @State private var now = Date()
   @State private var commitment: GoalCommitment?
+  @State private var editing: DataPoint?
+  @State private var webPage: URL?
+  @State private var refreshError: String?
 
   private var wide: Bool { sizeClass == .regular }
+  /// Saves only what the user picks; the default stays a default, so it can follow the goal's data.
+  private var pickedStyle: Binding<EntryStyle> {
+    Binding(
+      get: { style },
+      set: {
+        style = $0
+        EntrySettings.setStyle($0, for: goal)
+      },
+    )
+  }
+  /// Won goals and Automatic only goals take no manual entry.
+  private var takesEntry: Bool { !goal.hideDataEntry && style != .automatic }
   private var due: Date { GoalDeadline.dueDate(now: now, deadline: goal.deadline, safeBuf: goal.safeBuf) }
 
   var body: some View {
@@ -27,7 +43,7 @@ struct GoalDetailView: View {
         header
         commitmentCard
         graph
-        if wide && style != .automatic {
+        if wide && takesEntry {
           EntryForm(goal: goal, inline: true).padding(16).background(
             Color(.secondarySystemGroupedBackground),
             in: RoundedRectangle(cornerRadius: 18),
@@ -36,26 +52,30 @@ struct GoalDetailView: View {
         recent
       }.padding(.horizontal, 16).padding(.bottom, 24)
     }.background(Color(.systemGroupedBackground)).navigationTitle(goal.slug).navigationBarTitleDisplayMode(.inline)
-      .refreshable { await DatapointActions.refresh(goal) }.safeAreaInset(edge: .bottom) {
-        if !wide && style != .automatic { addBar }
-      }.toolbar {
+      .refreshable { await refresh() }.safeAreaInset(edge: .bottom) { if !wide && takesEntry { addBar } }.toolbar {
         ToolbarItemGroup(placement: .topBarTrailing) {
-          Button(action: openTimer) { Image(systemName: "timer") }.accessibilityLabel("Timer")
+          if !goal.hideDataEntry {
+            Button(action: openTimer) { Image(systemName: "timer") }.accessibilityLabel("Timer")
+          }
           Menu {
-            Picker("Entry style", selection: $style) {
+            Picker("Entry style", selection: pickedStyle) {
               ForEach(EntryStyle.allCases) { s in Label(s.title, systemImage: s.systemImage).tag(s) }
             }
             Button(action: openSettings) { Label("Goal settings", systemImage: "gearshape") }
-            if let url = URL(string: "https://www.beeminder.com/\(goal.owner.username)/\(goal.slug)") {
-              Link(destination: url) { Label("Open on beeminder.com", systemImage: "safari") }
+            Section("bmndr.com/\(goal.owner.username)/\(goal.slug)") {
+              ForEach(WebPage.allCases) { page in
+                Button {
+                  webPage = page.url(for: goal)
+                } label: {
+                  Label(page.title, systemImage: page.systemImage)
+                }
+              }
             }
           } label: {
             Image(systemName: "ellipsis")
           }.accessibilityLabel("More")
         }
-      }.onAppear { style = EntrySettings.style(for: goal) }.onChange(of: style) { _, new in
-        EntrySettings.setStyle(new, for: goal)
-      }.sheet(isPresented: $showingEntry) {
+      }.onAppear { style = EntrySettings.style(for: goal) }.sheet(isPresented: $showingEntry) {
         NavigationStack {
           ScrollView { EntryForm(goal: goal) { showingEntry = false }.padding() }.navigationTitle("Add to \(goal.slug)")
             .navigationBarTitleDisplayMode(.inline).toolbar {
@@ -69,7 +89,26 @@ struct GoalDetailView: View {
             in: Capsule(),
           ).padding(.bottom, 90).transition(.opacity)
         }
-      }.animation(.snappy, value: toast)
+      }.animation(.snappy, value: toast).sheet(item: $editing) { point in
+        EditDatapointSheet(goal: goal, datapoint: point) { editing = nil }
+      }.sheet(item: $webPage) { url in SafariView(url: url).ignoresSafeArea() }.alert(
+        "Couldn't refresh",
+        isPresented: Binding(get: { refreshError != nil }, set: { if !$0 { refreshError = nil } }),
+      ) {
+        Button("OK", role: .cancel) {}
+      } message: {
+        Text(refreshError ?? "")
+      }
+  }
+
+  /// Pull to refresh: autodata goals fetch new data first, like the old Refresh button.
+  private func refresh() async {
+    do {
+      if goal.isDataProvidedAutomatically { try await ServiceLocator.refreshManager.refreshGoalAutodata(goal.objectID) }
+      try await ServiceLocator.goalManager.refreshGoal(goal.objectID)
+      commitment = await GoalCommitment.load(for: goal)
+    } catch { refreshError = error.localizedDescription }
+    now = Date()
   }
 
   private var header: some View {
@@ -116,7 +155,27 @@ struct GoalDetailView: View {
     }.clipShape(RoundedRectangle(cornerRadius: 14)).frame(maxWidth: .infinity).padding(8).background(
       Color.white,
       in: RoundedRectangle(cornerRadius: 18),
-    ).accessibilityLabel("Graph for \(goal.slug). \(goal.safeSum)")
+    ).accessibilityLabel("Graph for \(goal.slug). \(goal.safeSum)").safeAreaInset(edge: .bottom, spacing: 8) { deltas }
+  }
+
+  /// What's due each day from here, like the old deltas line: "+1 +1 +2".
+  @ViewBuilder private var deltas: some View {
+    let entries = goal.dueBy.sorted { $0.key < $1.key }.map(\.value.formattedDelta)
+    if !entries.isEmpty {
+      HStack(spacing: 6) {
+        Text("Due by day").font(.caption).foregroundStyle(.secondary)
+        ForEach(Array(entries.prefix(7).enumerated()), id: \.offset) { i, text in
+          Text(text).font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(
+            i == 0 ? Color.orange : i == 1 ? Color.blue : i == 2 ? Color.green : Color.primary
+          ).padding(.horizontal, 6).padding(.vertical, 3).background(
+            Color(.tertiarySystemFill),
+            in: RoundedRectangle(cornerRadius: 6),
+          )
+        }
+      }.accessibilityElement(children: .combine).accessibilityLabel(
+        "Due by day: " + entries.prefix(7).joined(separator: ", ")
+      )
+    }
   }
 
   private var recent: some View {
@@ -127,18 +186,31 @@ struct GoalDetailView: View {
         6,
       )
       ForEach(Array(points), id: \.objectID) { point in
-        HStack {
-          Text(dayLabel(point.daystamp)).foregroundStyle(.secondary).frame(width: 84, alignment: .leading)
-          Text(point.comment).lineLimit(1)
-          Spacer()
-          Text(
-            goal.hhmmFormat ? EntryFormat.hhmm(point.value.doubleValue) : EntryFormat.number(point.value.doubleValue)
-          ).fontWeight(.semibold)
-        }.font(.subheadline).padding(.vertical, 10)
+        Button {
+          editing = point
+        } label: {
+          recentRow(point)
+        }.buttonStyle(.plain).disabled(goal.hideDataEntry).accessibilityHint(goal.hideDataEntry ? "" : "Edit")
         Divider()
       }
       if points.isEmpty { Text("No data yet").foregroundStyle(.secondary).padding(.vertical, 10) }
+      Button {
+        webPage = WebPage.data.url(for: goal)
+      } label: {
+        Label("All data", systemImage: "tablecells").font(.subheadline).frame(minHeight: 44)
+      }
     }.padding(14).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+  }
+
+  private func recentRow(_ point: DataPoint) -> some View {
+    HStack {
+      Text(dayLabel(point.daystamp)).foregroundStyle(.secondary).frame(width: 84, alignment: .leading)
+      Text(point.comment).lineLimit(1)
+      Spacer()
+      Text(goal.hhmmFormat ? EntryFormat.hhmm(point.value.doubleValue) : EntryFormat.number(point.value.doubleValue))
+        .fontWeight(.semibold)
+      if !goal.hideDataEntry { Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary) }
+    }.font(.subheadline).padding(.vertical, 10).contentShape(Rectangle())
   }
 
   private func dayLabel(_ day: Daystamp) -> String {
@@ -189,4 +261,50 @@ struct GoalDetailView: View {
       if toast == text { toast = nil }
     }
   }
+}
+
+extension DataPoint: @retroactive Identifiable {}
+extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
+
+/// The goal's pages on beeminder.com, signed in with the app's token (as in the old goal menu).
+enum WebPage: CaseIterable, Identifiable {
+  case commitment, stop, data, statistics, settings
+  var id: Self { self }
+  var title: String {
+    switch self {
+    case .commitment: "Commitment"
+    case .stop: "Stop/Pause"
+    case .data: "Data"
+    case .statistics: "Statistics"
+    case .settings: "Settings"
+    }
+  }
+  var systemImage: String {
+    switch self {
+    case .commitment: "signature"
+    case .stop: "pause.fill"
+    case .data: "tablecells"
+    case .statistics: "chart.bar.fill"
+    case .settings: "gearshape.2"
+    }
+  }
+  @MainActor func url(for goal: Goal) -> URL? {
+    let user = goal.owner.username
+    let page: URL =
+      switch self {
+      case .commitment: DeeplinkGenerator.generateDeepLinkToGoalCommitment(username: user, goalName: goal.slug)
+      case .stop: DeeplinkGenerator.generateDeepLinkToGoalStop(username: user, goalName: goal.slug)
+      case .data: DeeplinkGenerator.generateDeepLinkToGoalData(username: user, goalName: goal.slug)
+      case .statistics: DeeplinkGenerator.generateDeepLinkToGoalStatistics(username: user, goalName: goal.slug)
+      case .settings: DeeplinkGenerator.generateDeepLinkToGoalSettings(username: user, goalName: goal.slug)
+      }
+    guard let token = ServiceLocator.currentUserManager.accessToken else { return page }
+    return DeeplinkGenerator.generateDeepLinkToUrl(accessToken: token, username: user, url: page)
+  }
+}
+
+struct SafariView: UIViewControllerRepresentable {
+  let url: URL
+  func makeUIViewController(context: Context) -> SFSafariViewController { SFSafariViewController(url: url) }
+  func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
 }

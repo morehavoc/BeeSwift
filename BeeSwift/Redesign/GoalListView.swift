@@ -22,6 +22,8 @@ struct GoalListView: View {
   @State private var entryGoal: Goal?
   @State private var undo: UndoItem?
   @State private var now = Date()
+  @State private var refreshError: String?
+  @AppStorage(Constants.selectedGoalSortKey) private var sort = Constants.urgencyGoalSortString
   @Environment(\.dynamicTypeSize) private var typeSize
 
   struct UndoItem: Equatable {
@@ -32,25 +34,51 @@ struct GoalListView: View {
 
   private var visible: [Goal] {
     let q = search.trimmingCharacters(in: .whitespaces).lowercased()
-    let all = goals.filter { !$0.won }
+    let all = Array(goals)
     let filtered =
       q.isEmpty ? all : all.filter { $0.slug.lowercased().contains(q) || $0.title.lowercased().contains(q) }
-    return filtered.sorted { $0.dueDate < $1.dueDate }
+    switch sort {
+    case Constants.nameGoalSortString: return filtered.sorted { $0.slug.lowercased() < $1.slug.lowercased() }
+    case Constants.pledgeGoalSortString: return filtered.sorted { ($0.pledge, $1.dueDate) > ($1.pledge, $0.dueDate) }
+    case Constants.recentDataGoalSortString: return filtered.sorted { $0.lastTouch > $1.lastTouch }
+    default: return filtered.sorted { $0.dueDate < $1.dueDate }
+    }
+  }
+
+  private var byUrgency: Bool {
+    sort != Constants.nameGoalSortString && sort != Constants.pledgeGoalSortString
+      && sort != Constants.recentDataGoalSortString
   }
 
   private var sections: [(title: String, icon: String?, tint: Color, goals: [Goal])] {
     let soon = now.addingTimeInterval(48 * 3600)
-    let emergency = visible.filter { $0.safeBuf <= 0 }
-    let dueSoon = visible.filter { $0.safeBuf > 0 && $0.dueDate <= soon }
-    let later = visible.filter { $0.safeBuf > 0 && $0.dueDate > soon }
+    let active = visible.filter { !$0.won }
+    let finished = visible.filter { $0.won }
+    guard byUrgency else {
+      return [
+        ("Goals · by \(sort.lowercased())", nil, .secondary, active),
+        ("Finished", "flag.checkered", .secondary, finished),
+      ].filter { !$0.3.isEmpty }
+    }
+    let emergency = active.filter { $0.safeBuf <= 0 }
+    let dueSoon = active.filter { $0.safeBuf > 0 && $0.dueDate <= soon }
+    let later = active.filter { $0.safeBuf > 0 && $0.dueDate > soon }
     return [
       ("Beemergency", "exclamationmark.triangle.fill", .red, emergency), ("Due soon", "clock.fill", .orange, dueSoon),
-      ("Later", nil, .secondary, later),
+      ("Later", nil, .secondary, later), ("Finished", "flag.checkered", .secondary, finished),
     ].filter { !$0.goals.isEmpty }
   }
 
   var body: some View {
     List {
+      if goals.first?.owner.deadbeat == true {
+        Section {
+          Label(
+            "There's a problem with your payment details. Update them on beeminder.com.",
+            systemImage: "creditcard.trianglebadge.exclamationmark",
+          ).font(.subheadline).foregroundStyle(.red)
+        }
+      }
       Section {
         Text(subtitle).font(.subheadline).foregroundStyle(.secondary).listRowBackground(Color.clear).listRowInsets(
           EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)
@@ -79,7 +107,12 @@ struct GoalListView: View {
     }.listStyle(.insetGrouped).listSectionSpacing(.compact).navigationTitle("Goals").navigationBarTitleDisplayMode(
       .large
     ).searchable(text: $search, prompt: "Search goals").refreshable { await refreshAll() }.toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        Menu {
+          Picker("Sort by", selection: $sort) { ForEach(Constants.goalSortOptions, id: \.self) { Text($0).tag($0) } }
+        } label: {
+          Image(systemName: "arrow.up.arrow.down")
+        }.accessibilityLabel("Sort goals")
         Button(action: openSettings) { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
       }
     }.sheet(item: $entryGoal) { goal in
@@ -89,7 +122,14 @@ struct GoalListView: View {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { entryGoal = nil } }
           }
       }.presentationDetents([.medium, .large])
-    }.overlay(alignment: .bottom) { if let undo { undoToast(undo) } }.animation(.snappy, value: undo).task {
+    }.overlay(alignment: .bottom) { if let undo { undoToast(undo) } }.animation(.snappy, value: undo).alert(
+      "Couldn't fetch goals",
+      isPresented: Binding(get: { refreshError != nil }, set: { if !$0 { refreshError = nil } }),
+    ) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text(refreshError ?? "")
+    }.task {
       // Keep the countdowns current.
       while !Task.isCancelled {
         now = Date()
@@ -151,7 +191,7 @@ struct GoalListView: View {
   }
 
   private func refreshAll() async {
-    do { try await ServiceLocator.goalManager.refreshGoals() } catch {}
+    do { try await ServiceLocator.goalManager.refreshGoals() } catch { refreshError = error.localizedDescription }
     now = Date()
   }
 }
@@ -167,7 +207,17 @@ struct GoalRow: View {
   private var due: Date { GoalDeadline.dueDate(now: now, deadline: goal.deadline, safeBuf: goal.safeBuf) }
   private var label: String { GoalDeadline.shortLabel(due: due, now: now) }
   private var countdown: String? { GoalDeadline.countdown(due: due, now: now) }
-  private var style: EntryStyle { EntrySettings.style(for: goal) }
+  /// Re-renders when the goal's entry style changes anywhere (the goal page's menu).
+  @AppStorage private var storedStyle: String
+  private var style: EntryStyle { EntryStyle(rawValue: storedStyle) ?? EntrySettings.defaultStyle(for: goal) }
+
+  init(goal: Goal, now: Date, selected: Bool, onAdd: @escaping () -> Void) {
+    self.goal = goal
+    self.now = now
+    self.selected = selected
+    self.onAdd = onAdd
+    _storedStyle = AppStorage(wrappedValue: "", EntrySettings.styleKey(for: goal))
+  }
 
   var body: some View {
     let layout =
@@ -180,19 +230,19 @@ struct GoalRow: View {
       VStack(alignment: .leading, spacing: 2) {
         Text(goal.slug).font(.headline)
         Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-      }.frame(maxWidth: .infinity, alignment: .leading)
+      }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .ignore).accessibilityLabel(
+        "\(goal.slug), \(GoalDeadline.longLabel(due: due, now: now)), \(subtitle), $\(goal.pledge)"
+      ).accessibilityAddTraits(.isButton)
       VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
         DueBadge(goal: goal, label: label)
         Text("$\(goal.pledge)").font(.caption).foregroundStyle(.secondary)
       }.fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)  // the deadline never truncates
-        .layoutPriority(1)
+        .layoutPriority(1).accessibilityHidden(true)
       addButton
     }.padding(.vertical, 4).listRowBackground(
       RoundedRectangle(cornerRadius: 0).fill(Color(.secondarySystemGroupedBackground)).overlay(alignment: .leading) {
         if goal.safeBuf <= 0 { Rectangle().fill(.red).frame(width: 4) }
       }.overlay { if selected { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor, lineWidth: 2.5) } }
-    ).accessibilityElement(children: .combine).accessibilityLabel(
-      "\(goal.slug), \(GoalDeadline.longLabel(due: due, now: now)), $\(goal.pledge)"
     )
   }
 
@@ -206,6 +256,16 @@ struct GoalRow: View {
   }
 
   @ViewBuilder private var addButton: some View {
+    if goal.won {
+      Image(systemName: "flag.checkered").foregroundStyle(.secondary).frame(width: 44, height: 44).accessibilityLabel(
+        "Finished"
+      )
+    } else {
+      styleButton
+    }
+  }
+
+  @ViewBuilder private var styleButton: some View {
     switch style {
     case .automatic:
       Image(systemName: "arrow.triangle.2.circlepath").font(.footnote).foregroundStyle(.secondary).frame(

@@ -53,15 +53,15 @@ enum EntryStyle: String, CaseIterable, Identifiable {
 enum EntrySettings {
   private static let defaults = UserDefaults.standard
 
+  static func styleKey(for goal: Goal) -> String { "entryStyle.\(goal.id)" }
+
   static func style(for goal: Goal) -> EntryStyle {
-    if let raw = defaults.string(forKey: "entryStyle.\(goal.id)"), let style = EntryStyle(rawValue: raw) {
-      return style
-    }
+    if let raw = defaults.string(forKey: styleKey(for: goal)), let style = EntryStyle(rawValue: raw) { return style }
     return defaultStyle(for: goal)
   }
 
   static func setStyle(_ style: EntryStyle, for goal: Goal) {
-    defaults.set(style.rawValue, forKey: "entryStyle.\(goal.id)")
+    defaults.set(style.rawValue, forKey: styleKey(for: goal))
   }
 
   static func amount(for goal: Goal) -> Double {

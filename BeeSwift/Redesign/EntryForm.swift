@@ -18,6 +18,8 @@ struct EntryForm: View {
   @State private var sending = false
   @State private var error: String?
   @FocusState private var valueFocused: Bool
+  /// The value starts selected, so typing replaces it.
+  @State private var valueSelection: TextSelection?
 
   private var style: EntryStyle { EntrySettings.style(for: goal) }
   private var isTime: Bool { style == .time || goal.hhmmFormat }
@@ -45,8 +47,20 @@ struct EntryForm: View {
       )
     }.onAppear {
       if valueText.isEmpty { valueText = initialValue }
-      if !inline { valueFocused = true }
+      if !inline {
+        valueFocused = true
+        // Select the starting value once the field has focus, so typing replaces it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+          valueSelection = TextSelection(range: valueText.startIndex..<valueText.endIndex)
+        }
+      }
     }.sheet(isPresented: $pickingDate) { datePicker }
+  }
+
+  private var placeholder: String {
+    if isTime { return "0:00" }
+    if style == .typeNumber, let last = goal.suggestedNextValue { return EntryFormat.number(last.doubleValue) }
+    return "0"
   }
 
   private var addTitle: String {
@@ -57,14 +71,15 @@ struct EntryForm: View {
   private var initialValue: String {
     if isTime { return "" }
     if style == .oneTap { return EntryFormat.number(EntrySettings.amount(for: goal)) }
-    if style == .typeNumber, let last = goal.suggestedNextValue { return EntryFormat.number(last.doubleValue) }
+    // Typed goals start empty: the last value shows as the placeholder and in the hint.
+    if style == .typeNumber { return "" }
     return "1"
   }
 
   private var hint: String? {
     if isTime, let v = parsedValue { return "Saved as \(EntryFormat.number((v * 100).rounded() / 100)) h" }
     if style == .typeNumber, let last = goal.suggestedNextValue {
-      return "Last: \(EntryFormat.number(last.doubleValue)) \(goal.yAxis)".trimmingCharacters(in: .whitespaces)
+      return "Last: \(EntryFormat.number(last.doubleValue))"
     }
     return nil
   }
@@ -72,13 +87,14 @@ struct EntryForm: View {
   private var valueRow: some View {
     HStack(spacing: 12) {
       if !isTime { stepButton("minus", "Decrease") { adjust(-1) } }
-      TextField(isTime ? "0:00" : "0", text: $valueText).font(.system(size: 38, weight: .semibold, design: .rounded))
-        .keyboardType(isTime ? .numbersAndPunctuation : .decimalPad).focused($valueFocused).multilineTextAlignment(
-          .center
-        ).padding(.vertical, 6).frame(maxWidth: .infinity).background(
-          Color(.secondarySystemFill),
-          in: RoundedRectangle(cornerRadius: 14),
-        ).accessibilityLabel(isTime ? "Time, hours and minutes" : "Value")
+      TextField(placeholder, text: $valueText, selection: $valueSelection).font(
+        .system(size: 38, weight: .semibold, design: .rounded)
+      ).keyboardType(isTime ? .numbersAndPunctuation : .decimalPad).focused($valueFocused).multilineTextAlignment(
+        .center
+      ).padding(.vertical, 6).frame(maxWidth: .infinity).background(
+        Color(.secondarySystemFill),
+        in: RoundedRectangle(cornerRadius: 14),
+      ).accessibilityLabel(isTime ? "Time, hours and minutes" : "Value")
       if !isTime { stepButton("plus", "Increase") { adjust(1) } }
     }
   }
